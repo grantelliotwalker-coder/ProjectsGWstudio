@@ -62,7 +62,6 @@ const API = 'https://www.googleapis.com/drive/v3';
 
 const $ = id => document.getElementById(id);
 let files = [], i = 0, playing = false, timer = null, seq = 0;
-const pre = new Map(); // preloaded images
 
 async function list(folder) {
   const out = [];
@@ -107,50 +106,69 @@ function srcs(f) {
   s.push(`https://drive.google.com/thumbnail?id=${f.id}&sz=w4096`);
   return s;
 }
-// Ask Drive why a file won't download (reads only the first byte).
-async function why(f) {
-  try {
-    const r = await fetch(media(f), { headers: { Range: 'bytes=0-0' } });
-    if (r.ok) { r.body && r.body.cancel(); return ''; }
-    const d = await r.json();
-    return d.error && d.error.message || r.status + '';
-  } catch { return ''; }
-}
 let savedKey = ''; try { savedKey = localStorage.getItem('apikey') || ''; } catch {}
 function key() { return API_KEY || $('key').value.trim(); }
 
 const mod = n => (n % files.length + files.length) % files.length;
 function msg(t) { $('msg').textContent = t || ''; }
 
-function preload(k) {
-  const f = files[k];
-  if (!pre.has(f.id)) { const im = new Image(); im.src = srcs(f)[0]; pre.set(f.id, im); }
+// Each photo is downloaded once, fully decoded, and kept ready, so changing slides is instant.
+const ready = new Map(); // fileId -> Promise<decoded Image>
+const AHEAD = [1, 2, 3, -1]; // get the next 3 (in order) and the previous one ready
+function decoded(u) { const im = new Image(); im.src = u; return im.decode().then(() => im); }
+function prepare(f) {
+  if (!ready.has(f.id)) {
+    const p = (async () => {
+      const [full, ...backups] = srcs(f);
+      let reason = '';
+      try { // full-quality original
+        const r = await fetch(full);
+        if (r.ok) {
+          const u = URL.createObjectURL(await r.blob());
+          try { return await decoded(u); } catch { URL.revokeObjectURL(u); }
+        } else {
+          reason = await r.json().then(d => d.error.message).catch(() => 'error ' + r.status);
+        }
+      } catch {}
+      for (const u of backups) { try { return await decoded(u); } catch {} }
+      throw new Error(reason);
+    })();
+    p.catch(() => ready.delete(f.id));
+    ready.set(f.id, p);
+  }
+  return ready.get(f.id);
 }
+function release(p) { p.then(im => { if (im.src.startsWith('blob:')) URL.revokeObjectURL(im.src); }, () => {}); }
 function prune() {
-  const keep = new Set([-2, -1, 0, 1, 2, 3].map(d => files[mod(i + d)].id));
-  for (const id of pre.keys()) if (!keep.has(id)) pre.delete(id);
+  const keep = new Set([0, ...AHEAD].map(d => files[mod(i + d)].id));
+  for (const [id, p] of ready) if (!keep.has(id)) { release(p); ready.delete(id); }
 }
-function show() {
+function clearReady() { for (const p of ready.values()) release(p); ready.clear(); }
+async function show() {
   if (!files.length) return;
   const n = ++seq, f = files[i];
   clearTimeout(timer);
   $('info').textContent = `${i + 1} / ${files.length} · ${f.name}`;
+  prune();
   const img = $('img');
-  const list = srcs(f);
-  let k = 0;
-  img.onload = () => { if (n === seq) { img.style.visibility = ''; msg(''); schedule(); } };
-  img.onerror = () => {
+  try {
+    const im = await prepare(f);
     if (n !== seq) return;
-    if (++k < list.length) { img.src = list[k]; return; }
+    img.src = im.src;
+    img.style.visibility = '';
+    msg('');
+    schedule();
+  } catch (e) {
+    if (n !== seq) return;
     img.style.visibility = 'hidden';
-    msg("Couldn't load " + f.name);
-    why(f).then(r => { if (r && n === seq) msg("Couldn't load " + f.name + ' (' + r + ')'); });
+    msg("Couldn't load " + f.name + (e.message ? ' (' + e.message + ')' : ''));
     clearTimeout(timer);
     if (playing) timer = setTimeout(() => go(1), 2000); // skip it
-  };
-  img.src = list[0];
-  prune();
-  [1, 2, -1].forEach(d => preload(mod(i + d)));
+  }
+  for (const d of AHEAD) { // one at a time, next photo first
+    if (n !== seq) return;
+    await prepare(files[mod(i + d)]).catch(() => {});
+  }
 }
 
 function go(d) { if (files.length) { i = mod(i + d); show(); } }
@@ -209,7 +227,7 @@ async function load() {
     msg('Loading…');
     setPlaying(false);
     const found = await list(id);
-    files = found; i = 0; pre.clear();
+    clearReady(); files = found; i = 0;
     gridBuilt = false; $('grid').hidden = true; document.body.classList.remove('browsing');
     $('img').removeAttribute('src');
     $('info').textContent = '';
