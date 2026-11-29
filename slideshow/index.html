@@ -3,8 +3,9 @@
   Drive Slideshow (no sign-in). Paste a folder link and go.
   The folder must be shared as "Anyone with the link".
 
-  ONE-TIME: get a Google API key and paste it into the key box on the page
-  (it's saved in that browser), or hard-code it in API_KEY below.
+  The Google API key is set in API_KEY below (restricted to the Drive API and
+  this site). Share link: /slideshow/#folder=FOLDER_ID starts playing on open.
+  To use a different key: clear API_KEY and the page asks for one instead.
   console.cloud.google.com → new project → APIs & Services → Library → enable "Google Drive API"
   → Credentials → Create credentials → API key → copy it here.
   (Recommended: restrict the key to the Drive API and to projects.gwstudio.com.au.)
@@ -49,7 +50,7 @@ body.idle{cursor:none}
 <div id="info"></div>
 
 <script>
-const API_KEY = ''; // optional: hard-code a key here
+const API_KEY = 'AIzaSyCM_djOdEn9JxsMK6MEklutnQOKx9Nw01Q'; // restricted to Drive API + projects.gwstudio.com.au
 const API = 'https://www.googleapis.com/drive/v3';
 
 const $ = id => document.getElementById(id);
@@ -80,6 +81,7 @@ async function list(folder) {
 }
 function folderId(s) {
   s = s.trim();
+  for (let k = 0; k < 3 && /%2F/i.test(s); k++) { try { s = decodeURIComponent(s); } catch { break; } }
   const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
   return m ? m[1] : s;
 }
@@ -186,6 +188,7 @@ $('folder').value = h ? h[1] : (saved || '');
 $('key').value = savedKey;
 $('key').hidden = !!(API_KEY || savedKey);
 $('key').onkeydown = e => { if (e.key === 'Enter') load(); };
+if (h && key()) load(); // shared link: start playing straight away
 </script>
 </body>
 </html>
