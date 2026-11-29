@@ -63,8 +63,7 @@ async function list(folder) {
   do {
     const p = new URLSearchParams({
       q: `'${folder}' in parents and trashed=false and mimeType contains 'image/'`,
-      fields: 'nextPageToken,files(id,name)',
-      orderBy: 'name_natural',
+      fields: 'nextPageToken,files(id,name,createdTime,imageMediaMetadata(time))',
       pageSize: '1000',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
@@ -77,6 +76,14 @@ async function list(folder) {
     out.push(...d.files);
     pageToken = d.nextPageToken;
   } while (pageToken);
+  // Newest first, by when the photo was taken (camera EXIF), else when it was added to Drive.
+  const when = f => {
+    const t = f.imageMediaMetadata && f.imageMediaMetadata.time; // "YYYY:MM:DD HH:MM:SS"
+    if (t && /^\d{4}:\d\d:\d\d \d\d:\d\d:\d\d/.test(t)) return t.slice(0, 10).replace(/:/g, '-') + 'T' + t.slice(11, 19);
+    return (f.createdTime || '').slice(0, 19);
+  };
+  out.forEach(f => f.when = when(f));
+  out.sort((a, b) => b.when.localeCompare(a.when) || a.name.localeCompare(b.name, undefined, { numeric: true }));
   return out;
 }
 function folderId(s) {
