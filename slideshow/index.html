@@ -1,0 +1,194 @@
+<!doctype html>
+<!--
+  Drive Slideshow (no sign-in). Paste a folder link and go.
+  The folder must be shared as "Anyone with the link".
+
+  The Google API key is set in API_KEY below (restricted to the Drive API and
+  this site). Share link: /slideshow/#folder=FOLDER_ID starts playing on open.
+  To use a different key: clear API_KEY and the page asks for one instead.
+  console.cloud.google.com → new project → APIs & Services → Library → enable "Google Drive API"
+  → Credentials → Create credentials → API key → copy it here.
+  (Recommended: restrict the key to the Drive API and to projects.gwstudio.com.au.)
+  Keys: ← → navigate · Space play/pause · F fullscreen. Click left/right half or swipe.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drive Slideshow</title>
+<link rel="icon" href="../icon-192.png?v=3">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#ccc;font:14px system-ui,sans-serif;overflow:hidden}
+#bar{position:fixed;top:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:rgba(0,0,0,.75);z-index:2;transition:opacity .3s}
+input,button{font:inherit;padding:6px 10px;border:1px solid #444;background:#111;color:#ddd;border-radius:4px}
+button{cursor:pointer;flex:none}
+#folder{flex:1;min-width:0}
+#sec{width:4.2em;flex:none}
+#key{width:9em;flex:none}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;user-select:none}
+#img{max-width:100%;max-height:100%;object-fit:contain}
+#msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:#888;padding:20px;text-align:center}
+#info{position:fixed;bottom:8px;left:0;right:0;text-align:center;color:#777;font-size:12px;transition:opacity .3s;pointer-events:none}
+body.idle #bar,body.idle #info{opacity:0}
+body.idle{cursor:none}
+</style>
+</head>
+<body>
+<div id="bar">
+  <input id="key" placeholder="API key" hidden>
+  <input id="folder" placeholder="Paste Google Drive folder link or ID">
+  <button id="load">Load</button>
+  <button id="prev" title="Previous (←)">‹</button>
+  <button id="play" title="Play/Pause (Space)">▶</button>
+  <button id="next" title="Next (→)">›</button>
+  <input id="sec" type="number" min="1" value="5" title="Seconds per slide">
+  <button id="fs" title="Fullscreen (F)">⛶</button>
+</div>
+<div id="stage"><img id="img" alt=""></div>
+<div id="msg">Paste a folder link and press Load.</div>
+<div id="info"></div>
+
+<script>
+const API_KEY = 'AIzaSyCM_djOdEn9JxsMK6MEklutnQOKx9Nw01Q'; // restricted to Drive API + projects.gwstudio.com.au
+const API = 'https://www.googleapis.com/drive/v3';
+
+const $ = id => document.getElementById(id);
+let files = [], i = 0, playing = false, timer = null, seq = 0;
+const pre = new Map(); // preloaded images
+
+async function list(folder) {
+  const out = [];
+  let pageToken = '';
+  do {
+    const p = new URLSearchParams({
+      q: `'${folder}' in parents and trashed=false and mimeType contains 'image/'`,
+      fields: 'nextPageToken,files(id,name)',
+      orderBy: 'name_natural',
+      pageSize: '1000',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      key: key()
+    });
+    if (pageToken) p.set('pageToken', pageToken);
+    const r = await fetch(API + '/files?' + p);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error ? d.error.message : r.status + '');
+    out.push(...d.files);
+    pageToken = d.nextPageToken;
+  } while (pageToken);
+  return out;
+}
+function folderId(s) {
+  s = s.trim();
+  for (let k = 0; k < 3 && /%2F/i.test(s); k++) { try { s = decodeURIComponent(s); } catch { break; } }
+  const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
+  return m ? m[1] : s;
+}
+const src = f => `${API}/files/${f.id}?alt=media&supportsAllDrives=true&key=${key()}`;
+let savedKey = ''; try { savedKey = localStorage.getItem('apikey') || ''; } catch {}
+function key() { return API_KEY || $('key').value.trim(); }
+
+const mod = n => (n % files.length + files.length) % files.length;
+function msg(t) { $('msg').textContent = t || ''; }
+
+function preload(k) {
+  const f = files[k];
+  if (!pre.has(f.id)) { const im = new Image(); im.src = src(f); pre.set(f.id, im); }
+}
+function prune() {
+  const keep = new Set([-2, -1, 0, 1, 2, 3].map(d => files[mod(i + d)].id));
+  for (const id of pre.keys()) if (!keep.has(id)) pre.delete(id);
+}
+function show() {
+  if (!files.length) return;
+  const n = ++seq, f = files[i];
+  clearTimeout(timer);
+  $('info').textContent = `${i + 1} / ${files.length} · ${f.name}`;
+  const img = $('img');
+  img.onload = () => { if (n === seq) { msg(''); schedule(); } };
+  img.onerror = () => { if (n === seq) { msg("Couldn't load " + f.name); schedule(); } };
+  img.src = src(f);
+  prune();
+  [1, 2, -1].forEach(d => preload(mod(i + d)));
+}
+
+function go(d) { if (files.length) { i = mod(i + d); show(); } }
+function schedule() {
+  clearTimeout(timer);
+  if (playing) timer = setTimeout(() => go(1), Math.max(1, +$('sec').value || 5) * 1000);
+}
+function setPlaying(p) {
+  playing = p && files.length > 0;
+  $('play').textContent = playing ? '❚❚' : '▶';
+  schedule();
+}
+
+async function load() {
+  const id = folderId($('folder').value);
+  if (!id) return;
+  if (!key()) { $('key').hidden = false; $('key').focus(); return msg('Paste your Google API key first.'); }
+  try {
+    msg('Loading…');
+    setPlaying(false);
+    const found = await list(id);
+    files = found; i = 0; pre.clear();
+    $('img').removeAttribute('src');
+    $('info').textContent = '';
+    if (!files.length) return msg('No images found. Is the folder shared as "Anyone with the link"?');
+    history.replaceState(null, '', '#folder=' + id);
+    try { localStorage.setItem('folder', id); if (!API_KEY) localStorage.setItem('apikey', key()); } catch {}
+    $('key').hidden = true;
+    setPlaying(true);
+    show();
+  } catch (e) {
+    msg(e.message || String(e));
+    if (/key/i.test(e.message || '')) $('key').hidden = false;
+  }
+}
+
+// ---------- controls ----------
+$('load').onclick = load;
+$('folder').onkeydown = e => { if (e.key === 'Enter') load(); };
+$('prev').onclick = () => go(-1);
+$('next').onclick = () => go(1);
+$('play').onclick = () => setPlaying(!playing);
+$('sec').onchange = schedule;
+$('fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+
+document.onkeydown = e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') go(1);
+  else if (e.key === 'ArrowLeft') go(-1);
+  else if (e.key === ' ') { e.preventDefault(); setPlaying(!playing); }
+  else if (e.key === 'f' || e.key === 'F') $('fs').onclick();
+};
+$('stage').onclick = e => go(e.clientX < innerWidth / 2 ? -1 : 1);
+let tx = null;
+$('stage').addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, { passive: true });
+$('stage').addEventListener('touchend', e => {
+  if (tx === null) return;
+  const dx = e.changedTouches[0].clientX - tx; tx = null;
+  if (Math.abs(dx) > 40) { go(dx < 0 ? 1 : -1); e.preventDefault(); }
+});
+
+// hide UI when idle
+let idleT;
+function wake() {
+  document.body.classList.remove('idle');
+  clearTimeout(idleT);
+  idleT = setTimeout(() => { if (files.length && document.activeElement.tagName !== 'INPUT') document.body.classList.add('idle'); }, 2500);
+}
+['mousemove', 'touchstart', 'keydown'].forEach(ev => addEventListener(ev, wake, { passive: true }));
+
+// prefill last folder
+const h = location.hash.match(/folder=([\w-]+)/);
+let saved = null; try { saved = localStorage.getItem('folder'); } catch {}
+$('folder').value = h ? h[1] : (saved || '');
+$('key').value = savedKey;
+$('key').hidden = !!(API_KEY || savedKey);
+$('key').onkeydown = e => { if (e.key === 'Enter') load(); };
+if (h && key()) load(); // shared link: start playing straight away
+</script>
+</body>
+</html>
