@@ -92,14 +92,12 @@ function folderId(s) {
   const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
   return m ? m[1] : s;
 }
-// Screen-sized image first (fast on phones, lighter on Google's download limits), full file last.
-const W = Math.min(2048, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
+// Full-quality original first. Only if Drive refuses it, fall back to Drive's largest resized copy.
 const media = f => `${API}/files/${f.id}?alt=media&supportsAllDrives=true&key=${key()}`;
 function srcs(f) {
-  const s = [];
-  if (f.thumbnailLink && /=s\d+$/.test(f.thumbnailLink)) s.push(f.thumbnailLink.replace(/=s\d+$/, '=s' + W));
-  s.push(`https://drive.google.com/thumbnail?id=${f.id}&sz=w${W}`);
-  s.push(media(f));
+  const s = [media(f)];
+  if (f.thumbnailLink && /=s\d+$/.test(f.thumbnailLink)) s.push(f.thumbnailLink.replace(/=s\d+$/, '=s4096'));
+  s.push(`https://drive.google.com/thumbnail?id=${f.id}&sz=w4096`);
   return s;
 }
 // Ask Drive why a file won't download (reads only the first byte).
