@@ -63,7 +63,7 @@ async function list(folder) {
   do {
     const p = new URLSearchParams({
       q: `'${folder}' in parents and trashed=false and mimeType contains 'image/'`,
-      fields: 'nextPageToken,files(id,name,createdTime,imageMediaMetadata(time))',
+      fields: 'nextPageToken,files(id,name,createdTime,thumbnailLink,imageMediaMetadata(time))',
       pageSize: '1000',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
@@ -92,7 +92,25 @@ function folderId(s) {
   const m = s.match(/folders\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
   return m ? m[1] : s;
 }
-const src = f => `${API}/files/${f.id}?alt=media&supportsAllDrives=true&key=${key()}`;
+// Screen-sized image first (fast on phones, lighter on Google's download limits), full file last.
+const W = Math.min(2048, Math.round(Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1)));
+const media = f => `${API}/files/${f.id}?alt=media&supportsAllDrives=true&key=${key()}`;
+function srcs(f) {
+  const s = [];
+  if (f.thumbnailLink && /=s\d+$/.test(f.thumbnailLink)) s.push(f.thumbnailLink.replace(/=s\d+$/, '=s' + W));
+  s.push(`https://drive.google.com/thumbnail?id=${f.id}&sz=w${W}`);
+  s.push(media(f));
+  return s;
+}
+// Ask Drive why a file won't download (reads only the first byte).
+async function why(f) {
+  try {
+    const r = await fetch(media(f), { headers: { Range: 'bytes=0-0' } });
+    if (r.ok) { r.body && r.body.cancel(); return ''; }
+    const d = await r.json();
+    return d.error && d.error.message || r.status + '';
+  } catch { return ''; }
+}
 let savedKey = ''; try { savedKey = localStorage.getItem('apikey') || ''; } catch {}
 function key() { return API_KEY || $('key').value.trim(); }
 
@@ -101,7 +119,7 @@ function msg(t) { $('msg').textContent = t || ''; }
 
 function preload(k) {
   const f = files[k];
-  if (!pre.has(f.id)) { const im = new Image(); im.src = src(f); pre.set(f.id, im); }
+  if (!pre.has(f.id)) { const im = new Image(); im.src = srcs(f)[0]; pre.set(f.id, im); }
 }
 function prune() {
   const keep = new Set([-2, -1, 0, 1, 2, 3].map(d => files[mod(i + d)].id));
@@ -113,9 +131,19 @@ function show() {
   clearTimeout(timer);
   $('info').textContent = `${i + 1} / ${files.length} · ${f.name}`;
   const img = $('img');
-  img.onload = () => { if (n === seq) { msg(''); schedule(); } };
-  img.onerror = () => { if (n === seq) { msg("Couldn't load " + f.name); schedule(); } };
-  img.src = src(f);
+  const list = srcs(f);
+  let k = 0;
+  img.onload = () => { if (n === seq) { img.style.visibility = ''; msg(''); schedule(); } };
+  img.onerror = () => {
+    if (n !== seq) return;
+    if (++k < list.length) { img.src = list[k]; return; }
+    img.style.visibility = 'hidden';
+    msg("Couldn't load " + f.name);
+    why(f).then(r => { if (r && n === seq) msg("Couldn't load " + f.name + ' (' + r + ')'); });
+    clearTimeout(timer);
+    if (playing) timer = setTimeout(() => go(1), 2000); // skip it
+  };
+  img.src = list[0];
   prune();
   [1, 2, -1].forEach(d => preload(mod(i + d)));
 }
