@@ -158,6 +158,8 @@ function failed(f, n) {
 const MAX_DOWNLOAD = 150e6; // bytes; phones run out of memory on bigger files
 let sound = false; // browsers only allow autoplay when muted, so sound starts off
 let stage = '', started = false, abort = null, blobUrl = '';
+// Phones struggle to stream the originals, so they go straight to Drive's player (which has its own sound button).
+const phone = matchMedia('(hover: none) and (pointer: coarse)').matches;
 const embedded = () => stage === 'drive';
 function note(t) {
   const f = files[i];
@@ -174,6 +176,7 @@ function stopVideo() {
   document.body.classList.remove('embed');
 }
 function showVideo(f, n) {
+  if (phone) { embed(f, n); return; }
   const v = $('vid');
   v.poster = thumb(f, 1600);
   v.onended = () => { if (n === seq && playing) go(1); };
@@ -359,7 +362,7 @@ async function load() {
     const found = await list(id);
     clearTimeout(timer); seq++; stopVideo(); $('vid').hidden = true;
     files = found; i = 0; pre.clear();
-    $('snd').hidden = !files.some(isVideo);
+    $('snd').hidden = phone || !files.some(isVideo);
     gridBuilt = false; $('grid').hidden = true; document.body.classList.remove('browsing');
     $('img').removeAttribute('src');
     $('info').textContent = '';
