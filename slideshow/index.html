@@ -153,13 +153,15 @@ function failed(f, n) {
 }
 
 // ---------- video: plays to the end, then moves on ----------
-// 1. stream the original; 2. if it hasn't started in 8 s, download it whole and play that;
+// 1. stream the original; 2. if it hasn't started in a few seconds, download it whole and play that;
 // 3. if it is too big or the browser can't play it, use Google Drive's own player.
 const MAX_DOWNLOAD = 150e6; // bytes; phones run out of memory on bigger files
 let sound = false; // browsers only allow autoplay when muted, so sound starts off
 let stage = '', started = false, abort = null, blobUrl = '';
-// Phones struggle to stream the originals, so they go straight to Drive's player (which has its own sound button).
+// Phones autoplay small videos like photos (swipe for next). Big originals won't stream there, so they go straight to Drive's player.
+const PHONE_MAX = 60e6; // bytes
 const phone = matchMedia('(hover: none) and (pointer: coarse)').matches;
+const viaDrive = f => phone && !(+f.size <= PHONE_MAX);
 const embedded = () => stage === 'drive';
 function note(t) {
   const f = files[i];
@@ -176,7 +178,7 @@ function stopVideo() {
   document.body.classList.remove('embed');
 }
 function showVideo(f, n) {
-  if (phone) { embed(f, n); return; }
+  if (viaDrive(f)) { embed(f, n); return; }
   const v = $('vid');
   v.poster = thumb(f, 1600);
   v.onended = () => { if (n === seq && playing) go(1); };
@@ -243,7 +245,7 @@ function embed(f, n) {
 function arm() {
   clearTimeout(timer);
   const n = seq, f = files[i];
-  timer = setTimeout(() => { if (n === seq) started ? go(1) : fallback(f, n); }, started ? 30000 : 8000);
+  timer = setTimeout(() => { if (n === seq) started ? go(1) : fallback(f, n); }, started ? 30000 : phone ? 5000 : 8000);
 }
 function syncVideo() {
   const v = $('vid'), n = seq;
@@ -362,7 +364,7 @@ async function load() {
     const found = await list(id);
     clearTimeout(timer); seq++; stopVideo(); $('vid').hidden = true;
     files = found; i = 0; pre.clear();
-    $('snd').hidden = phone || !files.some(isVideo);
+    $('snd').hidden = !files.some(f => isVideo(f) && !viaDrive(f));
     gridBuilt = false; $('grid').hidden = true; document.body.classList.remove('browsing');
     $('img').removeAttribute('src');
     $('info').textContent = '';
